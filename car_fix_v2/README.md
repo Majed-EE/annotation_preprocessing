@@ -37,7 +37,7 @@ This repository contains a script to create a dataset by extracting frame IDs, i
 
 ## File Structure
 
-- `create_dataset.py`: The main script for dataset creation.
+- `01_preprocess.py`: The main script for dataset creation.
 - `car_fix_frametimeline/`: Folder containing image files.
 - `timeline.csv`: Timeline file with segment actions and IDs.
 - `updated_dataset.csv`: Output file with the updated dataset.

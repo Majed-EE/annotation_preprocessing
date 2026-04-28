@@ -56,15 +56,15 @@ for frame in range(0,len(file_list)):
                                                                                                     
 ]
 
-df_1=pd.read_csv("segmentation_original.csv")
+df_1=pd.read_csv("segmentation_original_new.csv")
 
 # sanity check
 # df_combine["timestamp"][:5]
 
 # Convert timestamp from min:sec to total seconds for easier comparison
 def convert_to_seconds(timestamp):
-    print(f"timestamp: {timestamp}")
-    minutes, seconds = map(int, timestamp.split(":"))
+    # print(f"timestamp: {timestamp}")
+    minutes, seconds = map(float, timestamp.split(":"))
     return minutes * 60 + seconds
 df1= df_1.copy()
 # print(df2.columns.tolist())
@@ -84,7 +84,7 @@ for i in range(len(df1)):
     start_time = df1.loc[i, 'start_time']
     end_time = df1.loc[i , 'end_time'] if i  < len(df1) else float('inf')
 
-    print(f"action: {action}")
+    # print(f"action: {action}")
     # Update df1 where start_time <= df1[timestamp_seconds] < end_time
     df_combine.loc[(df_combine['time_sec'] >= start_time) & (df_combine['time_sec'] < end_time), ['action_id', 'action','segment_id', 'object' ]] = action_id, action,segment_id, object
 
@@ -97,27 +97,32 @@ print(df_combine[["object","action_id", "action"]].head(5))
 
 # get the label
 
-# for df in list_csv:
-#     # iterate over all the data points for image, label and save it in the df_combine image and label
-#     for index,row in df.iterrows():
-#         _,frame_num,time_sec,time_ms=row["image"][:-4].split("_")
-#         min,sec=int(int(time_sec)//60),int(int(time_sec)%60)
-#         # print(row["image"][:-4].split("_"))
-#         df_combine.loc[df_combine["frame_id"] == int(frame_num), ["label"]] = [row["label"]
+
+annotation_csv=pd.read_csv("main_annotation_complete.csv")
+list_csv= [annotation_csv]
+
+for df in list_csv:
+    # iterate over all the data points for image, label and save it in the df_combine image and label
+    for index,row in df.iterrows():
+        _,_,frame_num,time_sec,time_ms=row["image"][:-4].split("_")
+        # print(f"frame_num: {frame_num}")
+        min,sec=int(int(time_sec)//60),int(int(time_sec)%60)
+        # print(row["image"][:-4].split("_"))
+        df_combine.loc[df_combine["frame_id"] == int(frame_num), ["label"]] = [row["label"]
                                                                                                     
-# ]
+]
 
 
 
 
 # sanity check
-# print(df_combine[["label","object","action_id", "action"]].head(5))
+print(df_combine[["label","object","action_id", "action"]].head(5))
 
 
 
 
 
-df_combine.to_csv("01_car_fix.csv", index=False)
+df_combine.to_csv("01_car_fix_v2_complete.csv", index=False)
 
 
 

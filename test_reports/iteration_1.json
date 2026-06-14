@@ -1,0 +1,30 @@
+{
+  "summary": "First test iteration of AoE Collection app. Backend: 15/15 pytest tests pass against public URL (seed, list/filter, create, get, patch, delete, upload, stats with 84-day activity, profile, 404 cases). Frontend: All 5 screens (Capture, Gallery, Clip Review, Upload, Dashboard/Stats) load with correct testIDs and integrate correctly with the backend. Manual record start/stop in Capture creates a clip via POST /api/clips (verified via banner + app-toast). Gallery filter chips switch lists, 58 clip cards render after seeding, and clip-card-{id} navigates to clip-review-screen. Clip Review trim handles, sensitive/deidentify toggles, save-edits, mark-reviewed (PATCH), and delete buttons all function. Upload screen lists pending+reviewed clips, supports multi-select / select-all, and upload-selected-button triggers POST /api/clips/upload — list shrinks after upload. Dashboard renders total_hours, effective_hours, contribution breakdown counts, 12-week activity grid, and top objects from /api/stats correctly. No backend errors, no React Native red-screen errors, no deprecated expo packages detected (no expo-av, expo-barcode-scanner, expo-background-fetch).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Gallery", "issues": ["When Upload tab is tapped using a generic text='Upload' selector, the 'Uploaded' filter chip on Gallery may intercept first. Not a real bug — tab bar uses role='tab' so production users tap the tab button. Noted only as a testing nuance."]}
+    ],
+    "react_native_issues": [
+      {"component": "props.pointerEvents", "issue": "React Native warning: 'props.pointerEvents is deprecated. Use style.pointerEvents'. Reference: /app/frontend/app/(tabs)/index.tsx (multiple <View pointerEvents=...>), /app/frontend/app/(tabs)/gallery.tsx (thumbGrid), /app/frontend/app/clip/[id].tsx (videoBoxes, ticks). Migrate pointerEvents prop to style.pointerEvents."}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_aoe_api.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Minor: Migrate `pointerEvents=\"none\" | \"box-none\"` JSX props to `style={{ pointerEvents: 'none' }}` in index.tsx, gallery.tsx, and clip/[id].tsx to silence the React Native deprecation warning."
+  ],
+  "critical_code_review_comments": [
+    "server.py stats endpoint: `effective_sec += float(d.get('trim_end', dur) - d.get('trim_start', 0)) or dur` — the `or dur` fallback only triggers when the subtraction equals 0; works but is subtle. Consider clarifying.",
+    "All endpoints respect /api prefix, exclude MongoDB _id (clip_from_doc pops _id), and use env-driven MONGO_URL/DB_NAME. CORS is open which is fine for this demo.",
+    "Frontend api.ts uses process.env.EXPO_PUBLIC_BACKEND_URL correctly. No hardcoded URLs found."
+  ],
+  "updated_files": ["/app/backend/tests/test_aoe_api.py (new)", "/app/test_reports/iteration_1.json (new)"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "100% (all critical flows verified)"},
+  "seed_data_creation": "Used POST /api/seed (called twice during testing). Seeds ~30-60 clips with mixed pending/reviewed/uploaded statuses across ~30 days.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend tests in /app/backend/tests/test_aoe_api.py — runnable with `EXPO_PUBLIC_BACKEND_URL=<url> pytest /app/backend/tests/test_aoe_api.py -v`. Note that /api/seed wipes & reseeds clips for CONTRIBUTOR_ID. Frontend: Tab bar labels are 'Capture' | 'Gallery' | 'Upload' | 'Stats' — use role='tab' (or last() locator) when clicking tabs because 'Uploaded' also appears as a Gallery filter chip text. Upload screen uses useFocusEffect — allow ~1.5-2s after navigating before counting upload-item-* locators.",
+  "rca_of_issue": "N/A — no bugs to RCA."
+}

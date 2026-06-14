@@ -224,7 +224,7 @@ async def list_clips(status: Optional[str] = None, user: dict = Depends(get_curr
     query = {"owner_id": user["id"]}
     if status and status != "all":
         query["status"] = status
-    docs = await db.clips.find(query).sort("captured_at", -1).to_list(1000)
+    docs = await db.clips.find(query, {"local_uri": 0}).sort("captured_at", -1).to_list(500)
     return [clip_from_doc(d) for d in docs]
 
 
@@ -269,7 +269,7 @@ async def upload_clips(payload: UploadRequest, user: dict = Depends(get_current_
 
 @api_router.get("/stats")
 async def get_stats(user: dict = Depends(get_current_user)):
-    docs = await db.clips.find({"owner_id": user["id"]}).to_list(5000)
+    docs = await db.clips.find({"owner_id": user["id"]}, {"thumbnail_b64": 0, "local_uri": 0}).to_list(5000)
     total_sec = 0.0
     effective_sec = 0.0
     counts = {"local": 0, "reviewed": 0, "uploaded": 0}

@@ -1,0 +1,35 @@
+{
+  "summary": "Iteration 2 — major rebuild from simulation to real auth-scoped app. Backend: 21/21 pytest tests pass (auth signup/login/me incl. duplicate-email/bad-password/bad-token paths, first-user-admin & subsequent-contributor roles, full clip CRUD with vid_* naming + status filter, PATCH trim/status/sensitive_marked/deidentified, DELETE→404, /clips/upload only affects caller's clips, /stats shape with 84-day activity, /profile rank/role wiring, and strict per-user isolation where User B cannot GET/PATCH/DELETE User A's clips). Frontend (mobile web): unauthenticated user redirected to /(auth)/login as expected; fresh signup via go-signup-button creates a contributor and lands in tabs; Capture tab on web correctly shows the 'Open on your phone' gate (capture-screen + gate-cta-button); login as seeded admin owner@aoe.io / secret123 works; gallery-screen renders clip-card-* items and filter-all/local/reviewed/uploaded chips switch the list; tapping a clip-card navigates to clip-review-screen; upload-screen lists pending+reviewed items; dashboard-screen shows metric-total-hours, metric-effective-hours, contribution breakdown (Captured/Local/Reviewed/Uploaded), 12-week activity grid, logout-button; logout returns to login; wrong-password attempt stays on login with error toast. No red-screen errors. The previously-reported `props.pointerEvents is deprecated` RN warning still appears — not fixed since iteration 1.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {"component": "props.pointerEvents", "issue": "React Native warning still present: 'props.pointerEvents is deprecated. Use style.pointerEvents'. Carried over from iteration 1. References: /app/frontend/app/(tabs)/index.tsx (grid, scanLine, reticle, topHud, recPill, banner), /app/frontend/app/(tabs)/gallery.tsx (thumb overlay), /app/frontend/app/clip/[id].tsx (video overlay/ticks). Migrate JSX prop `pointerEvents=\"none\"` to `style={{ pointerEvents: 'none' }}`."}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_aoe_api.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Minor (carried over): replace `pointerEvents` JSX prop with `style.pointerEvents` in index.tsx / gallery.tsx / clip/[id].tsx to silence the RN deprecation warning."
+  ],
+  "critical_code_review_comments": [
+    "server.py: clean JWT auth using PyJWT + bcrypt. Token expires in 7d. First user becomes admin (count==0 check). All clip/stats/profile routes scope by owner_id=user['id'] — verified by isolation tests.",
+    "server.py: clip_from_doc(doc) correctly pops MongoDB _id before pydantic conversion — no ObjectId serialization risk.",
+    "server.py: /clips/upload uses update_many with {id:{$in:...}, owner_id:user_id} which is the right pattern — cross-user attempts return uploaded=0, validated by test.",
+    "server.py: HTTPBearer(auto_error=True) returns 403 (not 401) for missing Authorization header; tests accept either. Cosmetic; not a bug.",
+    "api.ts uses process.env.EXPO_PUBLIC_BACKEND_URL — no hardcoded URLs. Token stored via storage.secureGet/Set.",
+    "_layout.tsx auth gating routes unauth users to /(auth)/login and auth users away from /(auth) — verified.",
+    "auth.tsx logout calls clearToken and setUser(null) — verified flow returns to login screen."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_aoe_api.py (rewritten for auth-scoped API; replaces pre-auth seed-based tests)",
+    "/app/test_reports/iteration_2.json (new)"
+  ],
+  "success_rate": {"backend": "100% (21/21)", "frontend": "100% (all 14 review-request items verified)"},
+  "seed_data_creation": "Created admin via login (seeded already). Created 6 clips for admin and marked 2 reviewed via direct API to populate Gallery/Upload/Dashboard during UI testing. Test fixtures also create two contributor users (test_user_a_*, test_user_b_*) for isolation tests — these accounts persist in the DB after the run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend tests in /app/backend/tests/test_aoe_api.py — run with `EXPO_PUBLIC_BACKEND_URL=<url> pytest /app/backend/tests/test_aoe_api.py -v`. Admin: owner@aoe.io / secret123. /api/seed no longer exists; create clips via authenticated POST /api/clips. Tabs labeled Capture/Gallery/Upload/Stats — use page.get_by_role('tab', name='X') to navigate. Capture tab on WEB renders the 'Open on your phone' gate by design (real camera is device-only), do not try to record on web. clip-review play-button on web shows an info toast since the .mp4 lives on-device.",
+  "rca_of_issue": "N/A — no functional bugs found this iteration."
+}

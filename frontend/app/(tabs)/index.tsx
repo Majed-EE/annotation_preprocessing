@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Linking,
+  Platform,
   Pressable,
   StyleSheet,
   Switch,
@@ -10,12 +12,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { CameraView, useCameraPermissions, useMicrophonePermissions } from "expo-camera";
+import { Accelerometer } from "expo-sensors";
+import * as VideoThumbnails from "expo-video-thumbnails";
+import * as ImageManipulator from "expo-image-manipulator";
+import * as FileSystem from "expo-file-system/legacy";
 import Animated, {
   Easing,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
-  withSequence,
   withTiming,
   cancelAnimation,
 } from "react-native-reanimated";
@@ -27,225 +33,246 @@ import { api } from "@/src/api";
 import { useToast } from "@/src/components/Toast";
 
 type Mode = "standby" | "detecting" | "recording";
-const MIN_DURATION = 3; // seconds required to keep a clip
-const OBJECTS = ["cup", "bottle", "knife", "pan", "book", "phone", "drawer", "kettle", "remote"];
-const SCENES = ["kitchen", "office desk", "workshop", "living room"];
-
-type Box = { id: string; label: string; conf: number; top: number; left: number; w: number; h: number; accent: string };
-
-function rand(min: number, max: number) {
-  return Math.random() * (max - min) + min;
-}
-
-function makeBoxes(): Box[] {
-  const obj = OBJECTS[Math.floor(rand(0, OBJECTS.length))];
-  return [
-    {
-      id: "hand-l",
-      label: "hand_L",
-      conf: rand(0.9, 0.99),
-      top: rand(45, 58),
-      left: rand(14, 26),
-      w: rand(22, 30),
-      h: rand(18, 26),
-      accent: colors.brandPrimary,
-    },
-    {
-      id: "hand-r",
-      label: "hand_R",
-      conf: rand(0.88, 0.98),
-      top: rand(46, 60),
-      left: rand(52, 64),
-      w: rand(22, 30),
-      h: rand(18, 26),
-      accent: colors.brandPrimary,
-    },
-    {
-      id: "obj",
-      label: obj,
-      conf: rand(0.8, 0.95),
-      top: rand(40, 50),
-      left: rand(36, 48),
-      w: rand(18, 26),
-      h: rand(16, 22),
-      accent: colors.warning,
-    },
-  ];
-}
+const MIN_DURATION = 3;
+const START_THRESH = 0.12;
+const STILL_THRESH = 0.045;
+const STILL_MS = 3500;
 
 export default function CaptureScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const toast = useToast();
+  const isWeb = Platform.OS === "web";
 
-  const [mode, setMode] = useState<Mode>("standby");
+  const [camPerm, requestCam] = useCameraPermissions();
+  const [micPerm, requestMic] = useMicrophonePermissions();
+
+  const cameraRef = useRef<CameraView>(null);
+  const [mode, setMode] = useState<Mode>("detecting");
   const [alwaysOn, setAlwaysOn] = useState(true);
   const [elapsed, setElapsed] = useState(0);
-  const [boxes, setBoxes] = useState<Box[]>([]);
-  const [banner, setBanner] = useState<{ text: string; kind: "saved" | "discarded" } | null>(null);
   const [savedCount, setSavedCount] = useState(0);
+  const [banner, setBanner] = useState<{ text: string; kind: "saved" | "discarded" } | null>(null);
+  const [motionLevel, setMotionLevel] = useState(0);
 
-  const modeRef = useRef<Mode>("standby");
+  const modeRef = useRef<Mode>("detecting");
   const alwaysOnRef = useRef(true);
+  const recordingRef = useRef(false);
   const recStart = useRef(0);
-  const timeouts = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const interval = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lastMag = useRef(0);
+  const motionStreak = useRef(0);
+  const stillStart = useRef(0);
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const bannerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   modeRef.current = mode;
   alwaysOnRef.current = alwaysOn;
 
+  const ready = camPerm?.granted && micPerm?.granted && !isWeb;
+
   // ---- animations ----
   const scan = useSharedValue(0);
   const recPulse = useSharedValue(1);
-
   useEffect(() => {
     scan.value = withRepeat(withTiming(1, { duration: 2600, easing: Easing.linear }), -1, false);
     return () => cancelAnimation(scan);
   }, [scan]);
-
   useEffect(() => {
     if (mode === "recording") {
-      recPulse.value = withRepeat(withSequence(withTiming(0.3, { duration: 600 }), withTiming(1, { duration: 600 })), -1, true);
+      recPulse.value = withRepeat(withTiming(0.3, { duration: 600 }), -1, true);
     } else {
       cancelAnimation(recPulse);
       recPulse.value = 1;
     }
   }, [mode, recPulse]);
-
   const scanStyle = useAnimatedStyle(() => ({ top: `${scan.value * 100}%` }));
   const recDotStyle = useAnimatedStyle(() => ({ opacity: recPulse.value }));
 
-  const clearAllTimers = useCallback(() => {
-    timeouts.current.forEach(clearTimeout);
-    timeouts.current = [];
-    if (interval.current) {
-      clearInterval(interval.current);
-      interval.current = null;
-    }
-  }, []);
-
-  const pushTimeout = (fn: () => void, ms: number) => {
-    const t = setTimeout(fn, ms);
-    timeouts.current.push(t);
+  const showBanner = (text: string, kind: "saved" | "discarded") => {
+    setBanner({ text, kind });
+    if (bannerTimer.current) clearTimeout(bannerTimer.current);
+    bannerTimer.current = setTimeout(() => setBanner(null), 2400);
   };
 
-  const stopRecording = useCallback(
-    async (auto: boolean) => {
-      if (modeRef.current !== "recording") return;
-      clearAllTimers();
-      const dur = (Date.now() - recStart.current) / 1000;
-      Haptics.notificationAsync(
-        dur >= MIN_DURATION
-          ? Haptics.NotificationFeedbackType.Success
-          : Haptics.NotificationFeedbackType.Warning,
-      ).catch(() => {});
-
-      if (dur >= MIN_DURATION) {
-        const objs = boxes.filter((b) => b.accent === colors.warning).map((b) => b.label);
-        setBanner({ text: "Clip saved locally", kind: "saved" });
-        setSavedCount((c) => c + 1);
-        try {
-          await api.createClip({
-            duration_sec: Math.round(dur * 10) / 10,
-            detected_objects: objs.length ? objs : undefined,
-            scene: SCENES[Math.floor(rand(0, SCENES.length))],
-            confidence: Math.round(rand(0.84, 0.98) * 100) / 100,
-            hue: Math.floor(rand(0, 359)),
-          });
-          toast.show("Clip saved to local gallery", "success");
-        } catch {
-          toast.show("Failed to save clip", "error");
-        }
-      } else {
-        setBanner({ text: "Insufficient duration — clip discarded", kind: "discarded" });
+  const onRecorded = useCallback(
+    async (uri: string | undefined, durationSec: number) => {
+      if (!uri) return;
+      if (durationSec < MIN_DURATION) {
+        showBanner("Insufficient duration — clip discarded", "discarded");
         toast.show("Clip discarded (too short)", "info");
+        try {
+          await FileSystem.deleteAsync(uri, { idempotent: true });
+        } catch {
+          /* ignore */
+        }
+        return;
       }
+      try {
+        // extract a real thumbnail frame from the recorded video
+        const { uri: thumbUri } = await VideoThumbnails.getThumbnailAsync(uri, {
+          time: Math.min(1000, (durationSec / 2) * 1000),
+          quality: 0.6,
+        });
+        const manipulated = await ImageManipulator.manipulateAsync(
+          thumbUri,
+          [{ resize: { width: 320 } }],
+          { compress: 0.5, base64: true, format: ImageManipulator.SaveFormat.JPEG },
+        );
+        // persist the video to document storage
+        const dir = `${FileSystem.documentDirectory}aoe_clips/`;
+        await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+        const dest = `${dir}${Date.now()}.mp4`;
+        await FileSystem.moveAsync({ from: uri, to: dest }).catch(() => {});
+        const info = await FileSystem.getInfoAsync(dest);
+        const sizeMb = info.exists && info.size ? Math.round((info.size / 1048576) * 10) / 10 : undefined;
 
-      setElapsed(0);
-      setBoxes([]);
-      pushTimeout(() => setBanner(null), 2400);
-      setMode(alwaysOnRef.current ? "detecting" : "standby");
+        await api.createClip({
+          duration_sec: Math.round(durationSec * 10) / 10,
+          thumbnail_b64: manipulated.base64 || undefined,
+          local_uri: dest,
+          hue: Math.floor(Math.random() * 360),
+          file_size_mb: sizeMb,
+        });
+        setSavedCount((c) => c + 1);
+        showBanner("Clip saved locally", "saved");
+        toast.show("Clip saved to local gallery", "success");
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      } catch {
+        toast.show("Failed to save clip", "error");
+      }
     },
-    [boxes, clearAllTimers, toast],
+    [toast],
   );
 
-  const startRecording = useCallback(() => {
-    clearAllTimers();
-    setBanner(null);
-    setBoxes(makeBoxes());
+  const startRecording = useCallback(async () => {
+    if (!cameraRef.current || recordingRef.current) return;
+    recordingRef.current = true;
+    stillStart.current = 0;
+    motionStreak.current = 0;
     recStart.current = Date.now();
     setElapsed(0);
     setMode("recording");
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    interval.current = setInterval(() => {
-      setElapsed((Date.now() - recStart.current) / 1000);
-    }, 100);
-    // auto stop in always-on mode after a realistic interaction window
-    if (alwaysOnRef.current) {
-      pushTimeout(() => stopRecording(true), rand(6500, 16000));
+    if (timer.current) clearInterval(timer.current);
+    timer.current = setInterval(() => setElapsed((Date.now() - recStart.current) / 1000), 100);
+    try {
+      const video = await cameraRef.current.recordAsync({ maxDuration: 60 });
+      const dur = (Date.now() - recStart.current) / 1000;
+      await onRecorded(video?.uri, dur);
+    } catch {
+      toast.show("Recording error", "error");
+    } finally {
+      recordingRef.current = false;
+      if (timer.current) clearInterval(timer.current);
+      setElapsed(0);
+      setMode(alwaysOnRef.current ? "detecting" : "standby");
     }
-  }, [clearAllTimers, stopRecording]);
+  }, [onRecorded, toast]);
 
-  // ---- state machine driven by mode ----
+  const stopRecording = useCallback(() => {
+    if (!recordingRef.current) return;
+    cameraRef.current?.stopRecording();
+  }, []);
+
+  // ---- accelerometer motion trigger ----
   useEffect(() => {
-    if (mode === "standby" && alwaysOn) {
-      pushTimeout(() => {
-        if (modeRef.current === "standby") setMode("detecting");
-      }, rand(1200, 2400));
-    }
-    if (mode === "detecting") {
-      setBoxes([]);
-      // scanning then "detected" -> auto record
-      pushTimeout(() => {
-        if (modeRef.current !== "detecting") return;
-        setBoxes(makeBoxes());
-        pushTimeout(() => {
-          if (modeRef.current === "detecting") startRecording();
-        }, 900);
-      }, rand(1600, 3200));
-    }
-    return () => {
-      // clear only when leaving via mode change handled in transitions
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, alwaysOn]);
+    if (!ready) return;
+    Accelerometer.setUpdateInterval(250);
+    const sub = Accelerometer.addListener(({ x, y, z }) => {
+      const mag = Math.sqrt(x * x + y * y + z * z);
+      const delta = Math.abs(mag - lastMag.current);
+      lastMag.current = mag;
+      setMotionLevel(Math.min(1, delta / 0.4));
 
-  useEffect(() => () => clearAllTimers(), [clearAllTimers]);
+      if (alwaysOnRef.current && !recordingRef.current && modeRef.current === "detecting") {
+        if (delta > START_THRESH) {
+          motionStreak.current += 1;
+          if (motionStreak.current >= 2) startRecording();
+        } else {
+          motionStreak.current = 0;
+        }
+      }
+      if (recordingRef.current && alwaysOnRef.current) {
+        const now = Date.now();
+        if (delta < STILL_THRESH) {
+          if (!stillStart.current) stillStart.current = now;
+          else if (now - stillStart.current > STILL_MS) stopRecording();
+        } else {
+          stillStart.current = 0;
+        }
+      }
+    });
+    return () => sub.remove();
+  }, [ready, startRecording, stopRecording]);
+
+  useEffect(() => {
+    return () => {
+      if (timer.current) clearInterval(timer.current);
+      if (bannerTimer.current) clearTimeout(bannerTimer.current);
+    };
+  }, []);
 
   const toggleAlwaysOn = (val: boolean) => {
     setAlwaysOn(val);
     Haptics.selectionAsync().catch(() => {});
-    clearAllTimers();
-    if (modeRef.current === "recording") {
-      stopRecording(false);
-      return;
-    }
-    setBoxes([]);
+    if (recordingRef.current) stopRecording();
     setMode(val ? "detecting" : "standby");
   };
 
   const onManualPress = () => {
-    if (mode === "recording") {
-      stopRecording(false);
-    } else {
-      startRecording();
-    }
+    if (recordingRef.current) stopRecording();
+    else startRecording();
   };
 
-  const statusText =
-    mode === "recording"
-      ? "Hand action detected — recording"
-      : mode === "detecting"
-        ? "Continuous hand-action detecting"
-        : "Standby — auto-detect paused";
+  const requestPermissions = async () => {
+    const c = await requestCam();
+    if (c.granted) await requestMic();
+  };
+
+  // ---------- Permission / web gates ----------
+  if (isWeb) {
+    return (
+      <GateScreen
+        insets={insets}
+        icon="phone-portrait-outline"
+        title="Open on your phone"
+        body="Live egocentric recording uses your device camera & motion sensors. Open AoE Collection in Expo Go on your phone (or a production build) to record. Gallery, Upload and Stats work everywhere."
+        cta="Go to Gallery"
+        onCta={() => router.push("/(tabs)/gallery")}
+      />
+    );
+  }
+
+  if (!camPerm || !micPerm) {
+    return <GateScreen insets={insets} icon="hourglass-outline" title="Preparing camera…" />;
+  }
+
+  if (!camPerm.granted || !micPerm.granted) {
+    const blocked = (!camPerm.granted && !camPerm.canAskAgain) || (!micPerm.granted && !micPerm.canAskAgain);
+    return (
+      <GateScreen
+        insets={insets}
+        icon="videocam-outline"
+        title="Enable camera & microphone"
+        body="AoE records short egocentric clips of hand–object interactions. We only record while you choose — clips stay on your device until you upload them."
+        cta={blocked ? "Open Settings" : "Allow access"}
+        onCta={blocked ? () => Linking.openSettings() : requestPermissions}
+      />
+    );
+  }
 
   const recording = mode === "recording";
+  const statusText = recording
+    ? "Recording interaction"
+    : mode === "detecting"
+      ? "Armed — auto-records on activity"
+      : "Standby — auto-detect paused";
 
   return (
     <View style={styles.root} testID="capture-screen">
-      {/* ---- Viewfinder ---- */}
       <View style={styles.viewfinder}>
-        <LinearGradient colors={["#1d1d20", "#141416", "#0a0a0b"]} style={StyleSheet.absoluteFill} />
+        <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing="back" mode="video" />
+
         {/* grid */}
         <View style={styles.grid} pointerEvents="none">
           {[1, 2].map((i) => (
@@ -256,7 +283,6 @@ export default function CaptureScreen() {
           ))}
         </View>
 
-        {/* scan line */}
         {(mode === "detecting" || recording) && (
           <Animated.View style={[styles.scanLine, scanStyle]} pointerEvents="none">
             <LinearGradient
@@ -266,7 +292,6 @@ export default function CaptureScreen() {
           </Animated.View>
         )}
 
-        {/* center reticle */}
         <View style={styles.reticle} pointerEvents="none">
           <View style={[styles.corner, styles.cTL]} />
           <View style={[styles.corner, styles.cTR]} />
@@ -274,32 +299,8 @@ export default function CaptureScreen() {
           <View style={[styles.corner, styles.cBR]} />
         </View>
 
-        {/* detection boxes */}
-        {boxes.map((b) => (
-          <View
-            key={b.id}
-            pointerEvents="none"
-            style={[
-              styles.box,
-              {
-                top: `${b.top}%`,
-                left: `${b.left}%`,
-                width: `${b.w}%`,
-                height: `${b.h}%`,
-                borderColor: b.accent,
-              },
-            ]}
-          >
-            <View style={[styles.boxLabel, { backgroundColor: b.accent }]}>
-              <Text style={styles.boxLabelText}>
-                {b.label} {b.conf.toFixed(2)}
-              </Text>
-            </View>
-          </View>
-        ))}
-
         {/* top HUD */}
-        <View style={[styles.topHud, { paddingTop: insets.top + spacing.sm }]} pointerEvents="box-none">
+        <View style={[styles.topHud, { paddingTop: insets.top + spacing.sm }]} pointerEvents="none">
           <View style={styles.hudBadge}>
             <Ionicons name="scan-outline" size={14} color={colors.brandPrimary} />
             <Text style={styles.hudBadgeText}>EGOCENTRIC · POV</Text>
@@ -310,7 +311,6 @@ export default function CaptureScreen() {
           </View>
         </View>
 
-        {/* recording timer */}
         {recording && (
           <View style={[styles.recPill, { top: insets.top + spacing.xxxl }]} pointerEvents="none">
             <Animated.View style={[styles.recDot, recDotStyle]} />
@@ -320,7 +320,6 @@ export default function CaptureScreen() {
           </View>
         )}
 
-        {/* center banner */}
         {banner && (
           <View
             style={[styles.banner, { backgroundColor: banner.kind === "saved" ? "#0b2e12" : "#3a1010" }]}
@@ -337,15 +336,13 @@ export default function CaptureScreen() {
         )}
       </View>
 
-      {/* ---- Control bar ---- */}
-      <View style={[styles.controls, { paddingBottom: spacing.lg }]}>
+      {/* control bar */}
+      <View style={styles.controls}>
         <View style={styles.statusRow}>
           <View
             style={[
               styles.statusDot,
-              {
-                backgroundColor: recording ? colors.error : mode === "detecting" ? colors.brandPrimary : colors.onSurfaceTertiary,
-              },
+              { backgroundColor: recording ? colors.error : mode === "detecting" ? colors.brandPrimary : colors.onSurfaceTertiary },
             ]}
           />
           <Text style={styles.statusText} testID="capture-status">
@@ -354,8 +351,16 @@ export default function CaptureScreen() {
           <Text style={styles.sessionCount}>{savedCount} saved</Text>
         </View>
 
+        {/* motion meter */}
+        <View style={styles.motionRow}>
+          <Ionicons name="pulse" size={14} color={colors.onSurfaceTertiary} />
+          <View style={styles.motionTrack}>
+            <View style={[styles.motionFill, { width: `${Math.round(motionLevel * 100)}%` }]} />
+          </View>
+          <Text style={styles.motionLabel}>motion</Text>
+        </View>
+
         <View style={styles.actionRow}>
-          {/* always-on toggle */}
           <View style={styles.toggleWrap}>
             <Text style={styles.toggleLabel}>Always-on</Text>
             <Switch
@@ -367,7 +372,6 @@ export default function CaptureScreen() {
             />
           </View>
 
-          {/* record button */}
           <Pressable
             testID="record-button"
             onPress={onManualPress}
@@ -378,12 +382,7 @@ export default function CaptureScreen() {
             </View>
           </Pressable>
 
-          {/* gallery shortcut */}
-          <Pressable
-            testID="open-gallery-button"
-            onPress={() => router.push("/(tabs)/gallery")}
-            style={styles.galleryBtn}
-          >
+          <Pressable testID="open-gallery-button" onPress={() => router.push("/(tabs)/gallery")} style={styles.galleryBtn}>
             <Ionicons name="grid" size={20} color={colors.onSurface} />
             <Text style={styles.toggleLabel}>Gallery</Text>
           </Pressable>
@@ -393,99 +392,81 @@ export default function CaptureScreen() {
   );
 }
 
+function GateScreen({
+  insets,
+  icon,
+  title,
+  body,
+  cta,
+  onCta,
+}: {
+  insets: { top: number };
+  icon: keyof typeof Ionicons.glyphMap;
+  title: string;
+  body?: string;
+  cta?: string;
+  onCta?: () => void;
+}) {
+  return (
+    <View style={[styles.gate, { paddingTop: insets.top + spacing.xxxl }]} testID="capture-screen">
+      <View style={styles.gateIcon}>
+        <Ionicons name={icon} size={40} color={colors.brandPrimary} />
+      </View>
+      <Text style={styles.gateTitle}>{title}</Text>
+      {body ? <Text style={styles.gateBody}>{body}</Text> : null}
+      {cta && onCta ? (
+        <Pressable testID="gate-cta-button" onPress={onCta} style={styles.gateBtn}>
+          <Text style={styles.gateBtnText}>{cta}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   viewfinder: { flex: 1, overflow: "hidden", backgroundColor: "#0a0a0b" },
   grid: { ...StyleSheet.absoluteFillObject },
-  gridLineV: { position: "absolute", top: 0, bottom: 0, width: StyleSheet.hairlineWidth, backgroundColor: "rgba(255,255,255,0.05)" },
-  gridLineH: { position: "absolute", left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: "rgba(255,255,255,0.05)" },
-  scanLine: { position: "absolute", left: 0, right: 0, height: 60, opacity: 0.5 },
-  reticle: {
-    position: "absolute",
-    top: "38%",
-    left: "30%",
-    width: "40%",
-    height: "26%",
-  },
-  corner: { position: "absolute", width: 18, height: 18, borderColor: "rgba(245,245,245,0.4)" },
+  gridLineV: { position: "absolute", top: 0, bottom: 0, width: StyleSheet.hairlineWidth, backgroundColor: "rgba(255,255,255,0.08)" },
+  gridLineH: { position: "absolute", left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: "rgba(255,255,255,0.08)" },
+  scanLine: { position: "absolute", left: 0, right: 0, height: 60, opacity: 0.45 },
+  reticle: { position: "absolute", top: "38%", left: "30%", width: "40%", height: "26%" },
+  corner: { position: "absolute", width: 18, height: 18, borderColor: "rgba(245,245,245,0.5)" },
   cTL: { top: 0, left: 0, borderTopWidth: 2, borderLeftWidth: 2 },
   cTR: { top: 0, right: 0, borderTopWidth: 2, borderRightWidth: 2 },
   cBL: { bottom: 0, left: 0, borderBottomWidth: 2, borderLeftWidth: 2 },
   cBR: { bottom: 0, right: 0, borderBottomWidth: 2, borderRightWidth: 2 },
-  box: { position: "absolute", borderWidth: 1.5, borderRadius: 2 },
-  boxLabel: { position: "absolute", top: -16, left: -1.5, paddingHorizontal: 4, paddingVertical: 1, borderTopLeftRadius: 2, borderTopRightRadius: 2 },
-  boxLabelText: { color: colors.onBrandPrimary, fontFamily: fonts.textSemiBold, fontSize: 9, letterSpacing: 0.2 },
-  topHud: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    paddingHorizontal: spacing.lg,
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-  hudBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.xs,
-    backgroundColor: "rgba(0,0,0,0.55)",
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.sm,
-  },
+  topHud: { position: "absolute", top: 0, left: 0, right: 0, paddingHorizontal: spacing.lg, flexDirection: "row", justifyContent: "space-between" },
+  hudBadge: { flexDirection: "row", alignItems: "center", gap: spacing.xs, backgroundColor: "rgba(0,0,0,0.55)", paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm },
   alertBadge: { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.warning },
   hudBadgeText: { color: colors.brandPrimary, fontFamily: fonts.textSemiBold, fontSize: 10, letterSpacing: 0.6 },
-  recPill: {
-    position: "absolute",
-    alignSelf: "center",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    backgroundColor: "rgba(0,0,0,0.6)",
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.pill,
-  },
+  recPill: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: "rgba(0,0,0,0.6)", paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radius.pill },
   recDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.error },
   recTime: { color: colors.onSurface, fontFamily: fonts.displayBold, fontSize: 26, letterSpacing: 1 },
-  banner: {
-    position: "absolute",
-    alignSelf: "center",
-    top: "46%",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderRadius: radius.md,
-  },
+  banner: { position: "absolute", alignSelf: "center", top: "46%", flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderRadius: radius.md },
   bannerText: { color: colors.onSurface, fontFamily: fonts.textMedium, fontSize: type.base },
-  controls: {
-    backgroundColor: colors.surfaceSecondary,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-  },
-  statusRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.lg },
+  controls: { backgroundColor: colors.surfaceSecondary, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.lg },
+  statusRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.md },
   statusDot: { width: 8, height: 8, borderRadius: 4 },
   statusText: { color: colors.onSurfaceSecondary, fontFamily: fonts.textMedium, fontSize: type.base, flex: 1 },
   sessionCount: { color: colors.brandPrimary, fontFamily: fonts.displaySemiBold, fontSize: type.base },
+  motionRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.lg },
+  motionTrack: { flex: 1, height: 6, backgroundColor: colors.surfaceTertiary, borderRadius: 3, overflow: "hidden" },
+  motionFill: { height: 6, backgroundColor: colors.brandPrimary, borderRadius: 3 },
+  motionLabel: { color: colors.onSurfaceTertiary, fontFamily: fonts.textRegular, fontSize: type.sm },
   actionRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   toggleWrap: { alignItems: "center", gap: spacing.xs, width: 80 },
   toggleLabel: { color: colors.onSurfaceTertiary, fontFamily: fonts.textMedium, fontSize: type.sm },
   recordBtn: { alignItems: "center", justifyContent: "center" },
-  recordOuter: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    borderWidth: 4,
-    borderColor: colors.onSurface,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  recordOuter: { width: 78, height: 78, borderRadius: 39, borderWidth: 4, borderColor: colors.onSurface, alignItems: "center", justifyContent: "center" },
   recordInner: { backgroundColor: colors.error },
   recordInnerIdle: { width: 58, height: 58, borderRadius: 29 },
   recordInnerStop: { width: 30, height: 30, borderRadius: 6 },
   galleryBtn: { alignItems: "center", gap: spacing.xs, width: 80 },
+  gate: { flex: 1, backgroundColor: colors.surface, alignItems: "center", paddingHorizontal: spacing.xl },
+  gateIcon: { width: 88, height: 88, borderRadius: radius.lg, backgroundColor: colors.brandTertiary, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", marginBottom: spacing.xl },
+  gateTitle: { color: colors.onSurface, fontFamily: fonts.displayBold, fontSize: type.xl, textAlign: "center", marginBottom: spacing.md },
+  gateBody: { color: colors.onSurfaceTertiary, fontFamily: fonts.textRegular, fontSize: type.base, textAlign: "center", lineHeight: 21, marginBottom: spacing.xl },
+  gateBtn: { backgroundColor: colors.brandPrimary, paddingHorizontal: spacing.xxl, paddingVertical: spacing.lg, borderRadius: radius.md },
+  gateBtnText: { color: colors.onBrandPrimary, fontFamily: fonts.textBold, fontSize: type.lg },
 });

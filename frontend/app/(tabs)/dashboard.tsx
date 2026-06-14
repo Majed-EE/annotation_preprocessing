@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from "react";
 import {
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -14,6 +15,7 @@ import { useFocusEffect } from "expo-router";
 
 import { colors, fonts, radius, spacing, type } from "@/src/theme";
 import { api, Profile, Stats } from "@/src/api";
+import { useAuth } from "@/src/auth";
 
 const HERO =
   "https://images.unsplash.com/photo-1558494949-ef010cbdcc31?crop=entropy&cs=srgb&fm=jpg&w=900&q=70";
@@ -28,6 +30,7 @@ function activityColor(seconds: number): string {
 
 export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
+  const { logout } = useAuth();
   const [stats, setStats] = useState<Stats | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -114,7 +117,7 @@ export default function DashboardScreen() {
         <View style={styles.breakdown}>
           <BreakItem label="Captured" value={stats?.total_clips ?? 0} color={colors.onSurface} icon="albums-outline" />
           <View style={styles.bDivider} />
-          <BreakItem label="Pending" value={stats?.counts.pending ?? 0} color={colors.warning} icon="time-outline" />
+          <BreakItem label="Local" value={stats?.counts.local ?? 0} color={colors.warning} icon="phone-portrait-outline" />
           <View style={styles.bDivider} />
           <BreakItem label="Reviewed" value={stats?.counts.reviewed ?? 0} color={colors.info} icon="eye-outline" />
           <View style={styles.bDivider} />
@@ -169,9 +172,16 @@ export default function DashboardScreen() {
         </View>
       )}
 
+      <View style={styles.section}>
+        <Pressable testID="logout-button" onPress={logout} style={styles.signOut}>
+          <Ionicons name="log-out-outline" size={18} color={colors.error} />
+          <Text style={styles.signOutText}>Sign out</Text>
+        </Pressable>
+      </View>
+
       <View style={styles.deviceFooter}>
-        <Ionicons name="phone-portrait-outline" size={14} color={colors.onSurfaceTertiary} />
-        <Text style={styles.deviceText}>{profile?.device ?? "Smartphone · Neck Mount"}</Text>
+        <Ionicons name="person-circle-outline" size={14} color={colors.onSurfaceTertiary} />
+        <Text style={styles.deviceText}>{profile?.email ?? ""}</Text>
       </View>
     </ScrollView>
   );
@@ -276,6 +286,18 @@ const styles = StyleSheet.create({
   objCount: { color: colors.onSurfaceTertiary, fontFamily: fonts.displaySemiBold, fontSize: type.base },
   objTrack: { height: 6, backgroundColor: colors.surfaceTertiary, borderRadius: 3, overflow: "hidden" },
   objFill: { height: 6, backgroundColor: colors.brandPrimary, borderRadius: 3 },
-  deviceFooter: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, marginTop: spacing.xl },
+  deviceFooter: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, marginTop: spacing.lg },
   deviceText: { color: colors.onSurfaceTertiary, fontFamily: fonts.textRegular, fontSize: type.sm },
+  signOut: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    backgroundColor: colors.surfaceSecondary,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    paddingVertical: spacing.lg,
+    borderRadius: radius.md,
+  },
+  signOutText: { color: colors.error, fontFamily: fonts.textSemiBold, fontSize: type.base },
 });

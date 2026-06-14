@@ -20,7 +20,7 @@ import { STATUS_META, fmtDate, fmtDuration, fmtTime } from "@/src/format";
 
 const FILTERS = [
   { key: "all", label: "All" },
-  { key: "pending", label: "Pending" },
+  { key: "local", label: "Local" },
   { key: "reviewed", label: "Reviewed" },
   { key: "uploaded", label: "Uploaded" },
 ];
@@ -71,11 +71,21 @@ export default function GalleryScreen() {
         style={({ pressed }) => [styles.card, pressed && { opacity: 0.8 }]}
       >
         <View style={[styles.thumb, { backgroundColor: hueColor(item.hue) }]}>
-          <LinearGradient colors={[hueColor(item.hue, 60, 30), hueColor(item.hue, 45, 14)]} style={StyleSheet.absoluteFill} />
-          <View style={styles.thumbGrid} pointerEvents="none">
-            <View style={[styles.miniBox, { borderColor: colors.brandPrimary, top: "30%", left: "20%" }]} />
-            <View style={[styles.miniBox, { borderColor: colors.warning, top: "45%", left: "50%" }]} />
-          </View>
+          {item.thumbnail_b64 ? (
+            <Image
+              source={{ uri: `data:image/jpeg;base64,${item.thumbnail_b64}` }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+            />
+          ) : (
+            <>
+              <LinearGradient colors={[hueColor(item.hue, 60, 30), hueColor(item.hue, 45, 14)]} style={StyleSheet.absoluteFill} />
+              <View style={styles.thumbGrid} pointerEvents="none">
+                <View style={[styles.miniBox, { borderColor: colors.brandPrimary, top: "30%", left: "20%" }]} />
+                <View style={[styles.miniBox, { borderColor: colors.warning, top: "45%", left: "50%" }]} />
+              </View>
+            </>
+          )}
           <View style={styles.playWrap}>
             <Ionicons name="play" size={18} color={colors.onSurface} />
           </View>

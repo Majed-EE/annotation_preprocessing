@@ -1,0 +1,157 @@
+{
+  "app_name": "AoE Collection",
+  "personality": "7 Dark-First Utility DARK",
+  "personality_one_liner": "A sharp, highly-responsive command center for real-time tracking, prioritizing glanceability, contrast, and operational clarity.",
+  "color": {
+    "surface": "#111111",
+    "onSurface": "#F5F5F5",
+    "surfaceSecondary": "#1C1C1E",
+    "onSurfaceSecondary": "#A1A1A5",
+    "surfaceTertiary": "#2C2C2E",
+    "onSurfaceTertiary": "#8E8E93",
+    "surfaceInverse": "#F5F5F5",
+    "onSurfaceInverse": "#111111",
+    "brand": "#FF7A00",
+    "brandPrimary": "#FF7A00",
+    "onBrandPrimary": "#111111",
+    "brandSecondary": "#FF9F40",
+    "onBrandSecondary": "#111111",
+    "brandTertiary": "#40220A",
+    "onBrandTertiary": "#FF7A00",
+    "success": "#32D74B",
+    "onSuccess": "#111111",
+    "warning": "#FFD60A",
+    "onWarning": "#111111",
+    "error": "#FF453A",
+    "onError": "#F5F5F5",
+    "info": "#64D2FF",
+    "onInfo": "#111111",
+    "border": "#2C2C2E",
+    "borderStrong": "#48484A",
+    "divider": "#1C1C1E"
+  },
+  "typography": {
+    "displayFontFamily": "Rajdhani",
+    "textFontFamily": "IBM Plex Sans",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Generous rhythm. Keep layout logical. Apply `lg` and `xl` padding for main screen padding, and `md` to separate components. Preserve space for the safe area.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 4,
+    "md": 8,
+    "lg": 16,
+    "pill": 999
+  },
+  "shadow_tier": "0",
+  "navigation": "bottom_tabs",
+  "icon_set": "Phosphor",
+  "glassmorphism": {
+    "enabled": false,
+    "do's": [
+      "Use solid surfaceSecondary and surfaceTertiary to maintain high clarity."
+    ],
+    "dont's": [
+      "Do not use blur or glassmorphism on this app. Dark-First Utility requires crisp, solid surfaces for maximum readability and a technical feel."
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Capture / Record",
+      "purpose": "Camera viewfinder with live hand-detection overlay bounding boxes and recording state.",
+      "states": {
+        "loading": "Centered minimal technical spinner on dark background.",
+        "empty": "Camera inactive state with a prompt to enable always-on detection.",
+        "error": "Camera permission denied message with a retry/settings button."
+      },
+      "layout": "Camera viewfinder takes `flex: 1` over the screen. Bounding boxes (`borderStrong` with `brandPrimary` color) are overlaid absolutely to simulate hand-detection tracking. A compact, dense control bar sits at the bottom using `surfaceSecondary`, containing a prominent record timer in `displayFontFamily` (Rajdhani) and the capture controls. Audio alert indicator positioned at the top right in `warning` color."
+    },
+    {
+      "name": "Local Gallery",
+      "purpose": "Grid or list of captured interaction clips waiting for review or upload.",
+      "states": {
+        "loading": "Skeleton grid showing empty clip shapes.",
+        "empty": "Illustration of a server/folder with 'No clips captured yet. Return to Capture mode to collect data.'",
+        "error": "Error loading local storage clips with a retry CTA."
+      },
+      "layout": "Sticky top bar containing a horizontal scrollable row of filter chips (All, Pending, Reviewed, Uploaded). Below is a 2-column grid of video thumbnails. Each card displays the clip duration and timestamp superimposed at the bottom using a semi-transparent dark scrim. Status icons overlay the top right of each thumbnail."
+    },
+    {
+      "name": "Clip Review & Trim",
+      "purpose": "Video scrubbing, privacy trimming, and marking sensitive frames.",
+      "states": {
+        "loading": "Loading video buffer state.",
+        "empty": "N/A",
+        "error": "Unable to load video file."
+      },
+      "layout": "Video player occupies the top half (`flex: 1`). The bottom half (`surfaceSecondary`) contains dense editing controls: a horizontal scrolling timeline with large outside-positioned trim handles (`brandPrimary`). A 'Ghost outline' shows the full clip duration. Below the timeline are actions to 'Mark Sensitive' or 'De-identify', placed compactly for easy reachability."
+    },
+    {
+      "name": "Upload / Authorization",
+      "purpose": "Batch select clips and provide consent to upload data to the research cloud.",
+      "states": {
+        "loading": "Progress rings showing upload progress.",
+        "empty": "No clips selected for upload.",
+        "error": "Upload failed message with 'Retry Failed' button."
+      },
+      "layout": "A stacked list of reviewed clips with multi-select checkboxes. Total data size summary at the top. The 'Upload Selected' button is fixed to the bottom of the screen above the safe area, remaining accessible while the list scrolls. A consent/privacy notice is placed right above the sticky button."
+    },
+    {
+      "name": "Dashboard / Stats",
+      "purpose": "Contributor profile displaying collection stats and activity streaks.",
+      "states": {
+        "loading": "Skeleton UI for stats blocks.",
+        "empty": "Zero stats shown with a prompt to begin collecting data.",
+        "error": "Failed to sync stats from the cloud."
+      },
+      "layout": "Top section features the profile identifier (fallback initials in a `brandTertiary` circle if no avatar). Large, oversized metrics (Total Hours, Effective Interaction) use the `Rajdhani` condensed font in `brandPrimary`. Below is an activity streak block structured as a grid of small squares (resembling a GitHub commit graph) to visualize daily data collection frequency. Sections are divided using `border` colored lines."
+    }
+  ],
+  "images": {
+    "dashboard_hero_bg": {
+      "url": "https://images.unsplash.com/photo-1558494949-ef010cbdcc31?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzZ8MHwxfHNlYXJjaHwxfHxkYXJrJTIwbGFib3JhdG9yeSUyMHRlY2hub2xvZ3klMjBzZXJ2ZXIlMjByb29tfGVufDB8fHx8MTc4MTQzMzU1OHww&ixlib=rb-4.1.0&q=85",
+      "dark": "https://images.unsplash.com/photo-1558494949-ef010cbdcc31?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzZ8MHwxfHNlYXJjaHwxfHxkYXJrJTIwbGFib3JhdG9yeSUyMHRlY2hub2xvZ3klMjBzZXJ2ZXIlMjByb29tfGVufDB8fHx8MTc4MTQzMzU1OHww&ixlib=rb-4.1.0&q=85",
+      "alt": "Dark cable network representing data collection and upload."
+    },
+    "empty_state_gallery": {
+      "url": "https://images.unsplash.com/photo-1695668548342-c0c1ad479aee?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzZ8MHwxfHNlYXJjaHwyfHxkYXJrJTIwbGFib3JhdG9yeSUyMHRlY2hub2xvZ3klMjBzZXJ2ZXIlMjByb29tfGVufDB8fHx8MTc4MTQzMzU1OHww&ixlib=rb-4.1.0&q=85",
+      "dark": "https://images.unsplash.com/photo-1695668548342-c0c1ad479aee?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzZ8MHwxfHNlYXJjaHwyfHxkYXJrJTIwbGFib3JhdG9yeSUyMHRlY2hub2xvZ3klMjBzZXJ2ZXIlMjByb29tfGVufDB8fHx8MTc4MTQzMzU1OHww&ixlib=rb-4.1.0&q=85",
+      "alt": "Empty server rack highlighting no data available."
+    }
+  },
+  "instructions_to_main_agent": [
+    "Strictly follow the Dark-First Utility DARK guidelines. Do not use any glassmorphism or blur effects, as they detract from the technical clarity required for this app.",
+    "Typography: Use Rajdhani for all large metrics, counters, timers, and major headers. Use IBM Plex Sans for body text, lists, and dense UI labels.",
+    "Color: The primary brand color is an industrial Amber/Orange (#FF7A00). Use it for critical actions and active states. Absolutely NO blue, purple, or indigo anywhere in the app.",
+    "Camera Overlay: Construct the bounding boxes using absolute positioning. The borders should be 1-1.5pt using the `brandPrimary` or `warning` color to resemble an active AI tracker.",
+    "Trimming Editor: Ensure the trim handles are large and easy to grab on mobile. Differentiate the active clip area from the trimmed area using opacity/scrims.",
+    "Gradient Scrim: Any text layered on top of images MUST use a vertical linear-gradient scrim (transparent to surfaceInverse) to guarantee contrast.",
+    "Dashboard layout: Group numbers and data tightly. Rely on dividers and background tints (surfaceSecondary vs surfaceTertiary) to create hierarchy instead of shadows."
+  ]
+}
